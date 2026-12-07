@@ -5,14 +5,14 @@
  *   ./inversion abba   [seconds] &   # two threads lock two mutexes in opposite order: mutex deadlock
  *
  * All threads are pinned to CPU 0 with a QNX runmask and use SCHED_FIFO priorities below 10, so the
- * shell and sshd (priority 10) stay responsive. The process exits by itself after [seconds] (default 20).
+ * shell and sshd (priority 10) stay responsive. The process exits by itself after [seconds] (default 30).
  *
- *   low  (prio 3)  takes the mutex, then needs 5 s of CPU before it unlocks
+ *   low  (prio 3)  takes the mutex, then needs [seconds]/3 of CPU before it unlocks
  *   high (prio 8)  wants the same mutex
  *   mid  (prio 5)  busy-loops on CPU 0 and never touches the mutex
  *
  * With "none", mid starves low, so high waits for as long as mid runs. With "inherit", the kernel
- * raises low to priority 8 while high waits, low finishes its 5 s of work, and high gets the mutex.
+ * raises low to priority 8 while high waits, low finishes its work, and high gets the mutex.
  */
 #include <errno.h>
 #include <pthread.h>
@@ -27,7 +27,7 @@
 
 static pthread_mutex_t m, a, b;
 static volatile int stop_mid;
-static int seconds = 20;
+static int seconds = 30;
 
 static double now(void) {
     struct timespec ts;
@@ -62,9 +62,9 @@ static void *low(void *arg) {
     (void)arg;
     pin_cpu0();
     pthread_mutex_lock(&m);
-    printf("low  (prio 3): locked the mutex, working for 5 s of CPU\n"); fflush(stdout);
+    printf("low  (prio 3): locked the mutex, working for %d s of CPU\n", seconds / 3); fflush(stdout);
     usleep(100000);                          /* let high and mid start while we hold it */
-    spin(5.0);
+    spin(seconds / 3);
     pthread_mutex_unlock(&m);
     printf("low  (prio 3): unlocked\n"); fflush(stdout);
     return NULL;
@@ -105,7 +105,7 @@ static void *ba(void *arg) {
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "";
     if (argc > 2) seconds = atoi(argv[2]);
-    if (seconds < 1 || seconds > 120) seconds = 20;
+    if (seconds < 6 || seconds > 120) seconds = 30;
 
     if (strcmp(mode, "abba") == 0) {
         pthread_mutex_init(&a, NULL);

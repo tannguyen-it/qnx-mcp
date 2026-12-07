@@ -156,9 +156,10 @@ def diagnose_blocking() -> str:
 
 _PROBE_SRC = os.path.join(os.path.dirname(__file__), "probe", "syncprobe.c")
 _PROBE_REMOTE = "/tmp/qnxmcp-syncprobe"
+_probe_pushed = False   # copy once per server session; later calls only check it is still there
 
 
-def _ensure_probe() -> str | None:
+def _ensure_probe(push: bool = True) -> str | None:
     """Cross-compile syncprobe.c with qcc (cached per arch) and copy it to the target. Returns an error or None."""
     cache = os.path.join(os.path.expanduser("~"), ".cache", "qnx-mcp")
     os.makedirs(cache, exist_ok=True)
@@ -167,6 +168,8 @@ def _ensure_probe() -> str | None:
         b = T.host_build([_PROBE_SRC], binary, "-Wall -O2")
         if b.code != 0:
             return "could not build the sync probe with qcc\n" + b.text()
+    if not push:
+        return None
     r = T.push(binary, _PROBE_REMOTE)
     if r.code != 0:
         return "could not copy the sync probe to the target\n" + r.text()
@@ -180,12 +183,19 @@ def diagnose_sync(pids: list[int] | None = None) -> str:
     qnx-mcp builds a small probe with qcc and copies it to /tmp on first use; nothing is installed.
     Use this when a high-priority thread misses deadlines or an app hangs on a mutex. Optional pids
     limit the scan to those processes (servers they talk to are not followed then)."""
-    if (err := _ensure_probe()):
+    global _probe_pushed
+    if (err := _ensure_probe(push=not _probe_pushed)):
         return err
+    _probe_pushed = True
     args = " ".join(str(int(p)) for p in pids or [])
     sep = "=====QNXMCP====="
-    r = T.run(f"chmod +x {_PROBE_REMOTE} && {_PROBE_REMOTE} {args}; echo {sep}; sleep 1; {_PROBE_REMOTE} {args}; "
-              f"echo {sep}; pidin", timeout=60)
+    cmd = (f"chmod +x {_PROBE_REMOTE} 2>/dev/null; test -x {_PROBE_REMOTE} || exit 99; {_PROBE_REMOTE} {args}; echo {sep}; sleep 1; {_PROBE_REMOTE} {args}; "
+           f"echo {sep}; pidin")
+    r = T.run(cmd, timeout=60)
+    if r.code == 99:                      # first use on this target (or after a reboot): copy the probe
+        if (err := _ensure_probe(push=True)):
+            return err
+        r = T.run(cmd, timeout=60)
     if r.code != 0 or r.stdout.count(sep) < 2:
         return r.text()
     first, second, pidin_out = r.stdout.split(sep, 2)
