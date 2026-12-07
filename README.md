@@ -1,18 +1,18 @@
 # qnx-mcp
 
-**Let an AI agent drive QNX 8.0.** `qnx-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server that gives agents such as Claude Code a safe, structured toolbox for the QNX inner dev loop: cross-compile with `qcc` on the host, deploy to a QNX target (QEMU or Raspberry Pi 5), run, and observe with `pidin`, `slog2info` and `hogs`.
+**Let an AI agent drive QNX 8.0.** `qnx-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server that gives agents such as Claude Code a safe, structured toolbox for the QNX inner dev loop: cross-compile with `qcc` on the host, deploy to a QNX 8.0 target (tested on QEMU x86_64), run, and observe with `pidin`, `slog2info` and `hogs`.
 
-It also teaches the agent QNX itself. `port_check` finds Linux-only APIs in a codebase and names the QNX replacement, and `diagnose_blocking` reads the live thread table and detects message-passing deadlocks, the classic QNX bug that a generic agent has no way to spot.
+It also teaches the agent QNX itself. `port_check` finds Linux-only APIs in a codebase and names the QNX replacement, and `diagnose_blocking` and `diagnose_sync` read live kernel thread state and detect message-passing deadlocks, priority inversion and mutex deadlocks, the QNX bugs that a generic agent has no way to spot.
 
 > Built for the QNX Global Hackathon 2026, category **Developer Tooling & Host Tools**.
 
 ## Demo
 
-**Video (2:15):** https://youtu.be/d79ru4a7Cso — recorded on a real QNX 8.0 x86_64 VM in QEMU, from the agent's own logs (`scripts/record_demo.sh`).
+**Video (2:44):** https://youtu.be/JBFFEh74d2k — every scene recorded on a real QNX 8.0 x86_64 VM in QEMU, rendered from the agent's own logs (`scripts/record_demo.sh`, logs in `docs/demo/`).
 
 ### In one paragraph
 
-You point Claude Code at a Linux system monitor that uses `epoll`, `timerfd`, `inotify` and `/proc/loadavg`, and say "port this to QNX and run it on the target". The agent calls `port_check`, rewrites the event loop to `poll()`/`ionotify()`, calls `build_deploy_run`, reads the compiler errors, fixes them, and shows the program running on QNX 8.0 in QEMU. Then two processes hang; the agent calls `diagnose_blocking`, finds the SEND/REPLY cycle, and fixes it with a receive thread.
+You point Claude Code at a Linux system monitor that uses `epoll`, `timerfd`, `inotify` and `/proc/loadavg`, and say "port this to QNX and run it on the target". The agent calls `port_check`, rewrites the event loop to `poll()`/`ionotify()`, calls `build_deploy_run`, reads the compiler errors, fixes them, and shows the program running on QNX 8.0 in QEMU. Then two processes hang; the agent calls `diagnose_blocking`, finds the SEND/REPLY cycle, and fixes it with a receive thread. Finally a priority-8 thread starves on a mutex held by a priority-3 thread; `diagnose_sync` names the inversion, the starving thread and the fix, and with priority inheritance the wait drops from 30.1 s to 10.1 s.
 
 ## Why it matters
 QNX runs the software that must not fail: digital cockpits and ADAS in cars, medical devices, industrial robots and controllers. Two trends collide there:

@@ -52,7 +52,7 @@ def fit(draw, text, font, maxw):
 
 def snap(sec):
     global tcur
-    sec = sec * 1.45 if sec >= 0.8 else sec
+    sec = sec * 1.15 if sec >= 0.8 else sec
     im = Image.new("RGB", (W, H), BG); d = ImageDraw.Draw(im)
     hf = ImageFont.truetype(SANSB, 30); ht = "Claude Code  +  qnx-mcp"
     d.text((TX, 38), ht, font=hf, fill=FG)
@@ -93,6 +93,57 @@ def card(title, sub, sec, extra=()):
     y += 30
     for e in extra:
         d.text(((W - d.textlength(e, font=ef)) / 2, y), e, font=ef, fill=DIM); y += 46
+    p = os.path.join(FR, f"{len(frames):05d}.png"); im.save(p); frames.append((p, sec)); tcur += sec
+
+
+def intro(sec):
+    global tcur
+    im = Image.new("RGB", (W, H), BG); d = ImageDraw.Draw(im)
+    tf, sf = ImageFont.truetype(SANSB, 80), ImageFont.truetype(SANS, 36)
+    hf, bf, nf = ImageFont.truetype(SANSB, 36), ImageFont.truetype(SANS, 30), ImageFont.truetype(SANS, 26)
+    d.text((140, 170), "qnx-mcp", font=tf, fill=FG)
+    d.text((140, 275), "16 MCP tools that let an AI agent build, deploy, run and debug on a real QNX 8.0 target", font=sf, fill=CY)
+    items = [
+        ("1", "Drives real QNX 8.0", "qcc cross-builds on the host, SSH to the target, stock QNX utilities, destructive commands refused"),
+        ("2", "Ports Linux code", "port_check names the QNX 8.0 replacement for epoll, timerfd, /proc, sysfs, APS and more"),
+        ("3", "Diagnoses QNX-only bugs", "message-passing deadlocks (diagnose_blocking) and priority inversion,\nmutex deadlocks, inheritance (diagnose_sync), straight from kernel thread state"),
+    ]
+    y = 390
+    for n, h, b in items:
+        d.ellipse((140, y, 196, y + 56), fill=(40, 60, 90)); d.text((168 - d.textlength(n, font=hf) / 2, y + 7), n, font=hf, fill=FG)
+        d.text((230, y + 4), h, font=hf, fill=FG); yy = y + 56
+        for bl in b.split("\n"):
+            d.text((230, yy), bl, font=bf, fill=DIM); yy += 40
+        y = yy + 40
+    d.rounded_rectangle((140, y + 10, W - 140, y + 90), 16, fill=(40, 30, 30))
+    d.text((170, y + 32), "Other QNX MCP servers hand the agent raw data. qnx-mcp tells it what is wrong, and how to fix it.", font=nf, fill=(255, 200, 190))
+    p = os.path.join(FR, f"{len(frames):05d}.png"); im.save(p); frames.append((p, sec)); tcur += sec
+
+
+def outro(sec):
+    global tcur
+    im = Image.new("RGB", (W, H), BG); d = ImageDraw.Draw(im)
+    tf, hf, cf, sf = ImageFont.truetype(SANSB, 64), ImageFont.truetype(SANSB, 28), ImageFont.truetype(SANS, 27), ImageFont.truetype(MONO, 26)
+    d.text(((W - d.textlength("qnx-mcp", font=tf)) / 2, 170), "qnx-mcp", font=tf, fill=FG)
+    rows = [("", "typical QNX MCP server", "qnx-mcp"),
+            ("Build, deploy, run, pidin, slog2", "yes", "yes"),
+            ("Message-passing deadlock", "agent must spot it in pidin", "detected and explained"),
+            ("Priority inversion", "agent must infer it from traces", "detected from live kernel state"),
+            ("Mutex deadlock / owner", "no", "cycle reported with owners"),
+            ("Linux-to-QNX porting", "varies", "port_check + porting notes")]
+    x0, x1, x2, y = 160, 760, 1260, 300
+    for i, (a, b, c) in enumerate(rows):
+        f = hf if i == 0 else cf
+        if i: d.line((x0, y - 12, W - 160, y - 12), fill=(45, 52, 64), width=2)
+        d.text((x0, y), a, font=hf if a and i else f, fill=FG)
+        d.text((x1, y), b, font=f, fill=DIM if i else FG)
+        d.text((x2, y), c, font=f, fill=GR if i else FG)
+        y += 64
+    y += 40
+    for e in ("github.com/tannguyen-it/qnx-mcp   ·   Apache-2.0   ·   16 tools, 18 tests",
+              "Every scene ran on QNX SDP 8.0 · qcc gcc_ntox86_64 · QEMU x86_64",
+              "Built for the QNX Global Hackathon 2026"):
+        d.text(((W - d.textlength(e, font=sf)) / 2, y), e, font=sf, fill=DIM); y += 46
     p = os.path.join(FR, f"{len(frames):05d}.png"); im.save(p); frames.append((p, sec)); tcur += sec
 
 
@@ -171,12 +222,11 @@ def say(text, sec=None, maxl=40):
 
 
 # ---------------------------------------------------------------- storyboard
-mark("g1")
-card("qnx-mcp", "Let an AI agent drive QNX 8.0\nbuild · deploy · run · observe · debug",
-     4.5, ("An MCP server for Claude Code and any MCP client",))
+mark("g0")
+intro(15)
 
 # Scene 1
-step = "1/3  Connect"
+step = "1/4  Connect"
 caption = "Claude Code runs in WSL2. qnx-mcp gives it tools that reach a real QNX 8.0 VM over SSH."
 mark("g2")
 typed("What QNX target am I connected to? Answer in 3 short lines.")
@@ -190,7 +240,7 @@ for k, c in events("1-info.jsonl"):
         say(c["text"], 4)
 
 # Scene 2
-lines.clear(); step = "2/3  Port Linux code"
+lines.clear(); step = "2/4  Port Linux code"
 caption = "Next: a Linux system monitor built on epoll, timerfd, inotify, sysinfo and /proc/loadavg."
 mark("g3")
 typed("Port examples/linux-sysmon to QNX 8.0 in examples/qnx-sysmon. Use port_check first and read qnx://porting-notes. Build it with build_deploy_run, run it with 5 ticks, fix any compiler errors.")
@@ -236,7 +286,7 @@ for k, c in events("2-port.jsonl"):
         say("Ported. What changed:\n" + t.split("\n", 2)[2], 6, 14)
 
 # Scene 3
-lines.clear(); step = "3/3  Debug a hang"
+lines.clear(); step = "3/4  Debug a hang"
 caption = "QNX services talk by synchronous message passing. Two processes that MsgSend to each other hang forever."
 mark("g6")
 typed("Build examples/ipc-deadlock, deploy it to /tmp/deadlock, start 'deadlock alpha beta &' and 'deadlock beta alpha &', then use diagnose_blocking to explain why they hang. Then show the fixed version.")
@@ -272,10 +322,54 @@ for k, c in events("3-deadlock.jsonl"):
         t = c["text"]; t = t[t.index("Each process"):t.index("**Fix:**")]
         say(t, 6)
 
+# Scene 4
+lines.clear(); step = "4/4  Priority inversion"
+caption = "A real-time bug: a priority-8 thread waits for a mutex held by a priority-3 thread, while priority 5 takes the CPU."
+mark("g9")
+typed("Build examples/prio-inversion, deploy it to /tmp/inversion and start it in 'none' mode. Use diagnose_sync to explain why the priority-8 thread cannot get its mutex. Then compare with 'inherit' mode.")
+inh = 0; pending = None
+for k, c in events("4-inversion.jsonl"):
+    if k == "use":
+        n, a = c["name"], c["input"]
+        pending = n
+        if n == "mcp__qnx__build":
+            tool("qnx.build", "prio-inversion/inversion.c")
+        elif n == "mcp__qnx__deploy_and_run":
+            tool("qnx.deploy_and_run", "-> /tmp/inversion")
+        elif n == "mcp__qnx__run" and "none 30" in a["command"]:
+            tool("qnx.run", "/tmp/inversion none 30 &")
+        elif n == "mcp__qnx__diagnose_sync":
+            caption = "diagnose_sync reads every thread from the kernel (DCMD_PROC_TIDSTATUS): priorities, state, the mutex owner."
+            tool("qnx.diagnose_sync")
+        elif n == "mcp__qnx__run" and "inherit" in a["command"]:
+            inh += 1
+            if inh == 2:
+                caption = "Fix: the QNX default, priority inheritance. The kernel raises the holder to priority 8."
+                tool("qnx.run", "/tmp/inversion inherit 30")
+        elif n == "mcp__qnx__run" and "inv-none.log" in a["command"]:
+            mark("g10")
+            caption = "Without inheritance, the high-priority thread waited for as long as the priority-5 thread ran."
+            tool("qnx.run", "cat /tmp/inv-none.log")
+    elif k == "res" and isinstance(c, str):
+        if pending == "mcp__qnx__build":
+            show_result("build ok", 2, 0.8)
+        elif pending == "mcp__qnx__deploy_and_run":
+            show_result(c, 3, 1.0)
+        elif c.strip() == "exit=0\nstarted":
+            show_result(c, 2, 1.0)
+        elif "PRIORITY INVERSION" in c:
+            caption = "PRIORITY INVERSION: the holder is READY but starved by a priority-5 thread at 100% CPU. And the fix."
+            show_result(c.replace(" which is READY but has a lower priority, so it does not get the CPU.", ""), 6, 8, RE)
+        elif "got the mutex after 30" in c:
+            show_result(c.replace("exit=0\n", ""), 4, 4, YE)
+        elif "got the mutex after 10" in c:
+            caption = "With inheritance: 10.1 s, just the holder's own work, instead of 30.1 s. Verified on QNX 8.0."
+            show_result(c.replace("exit=0\n", ""), 4, 5)
+        pending = None
+
 step = ""; caption = ""
 mark("g8")
-card("qnx-mcp", "15 tools · port_check · diagnose_blocking · safety guard\nNo agent on the target: just SSH and stock QNX utilities",
-     6, ("github.com/tannguyen-it/qnx-mcp   ·   Apache-2.0", "QNX SDP 8.0 · qcc gcc_ntox86_64 · QEMU x86_64", "Built for the QNX Global Hackathon 2026"))
+outro(8)
 
 AUD = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "audio_durations.json"))) if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "audio_durations.json")) else {}
 order = sorted(marks, key=lambda k: marks[k])

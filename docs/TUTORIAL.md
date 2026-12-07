@@ -13,7 +13,7 @@
 
 **You need:** a Linux PC (or Windows with WSL2) with 8 GB RAM and about 15 GB free disk, Python 3.10+, and an MCP client. We use [Claude Code](https://claude.com/claude-code), which needs Node.js 22+ (on Ubuntu 24.04 install it with `nvm`, the apt package is too old); any MCP client works.
 
-**Tested end to end** on Windows 10 + WSL2 Ubuntu 24.04, QNX SDP 8.0, qcc 12.2 (`gcc_ntox86_64`), QEMU 8.2 without KVM and Claude Code 2.1. The [demo video](https://youtu.be/d79ru4a7Cso) was recorded with exactly these steps.
+**Tested end to end** on Windows 10 + WSL2 Ubuntu 24.04, QNX SDP 8.0, qcc 12.2 (`gcc_ntox86_64`), QEMU 8.2 without KVM and Claude Code 2.1. The [demo video](https://youtu.be/JBFFEh74d2k) was recorded with exactly these steps.
 
 ---
 
@@ -132,7 +132,7 @@ DEADLOCK: message-passing cycle /tmp/deadlock(...) -> /tmp/deadlock(...) -> ...
 
 and proposes the fix used by most QNX servers: a dedicated thread that loops on `MsgReceive()`, so the main thread may block in `MsgSend()` without starving its own clients. Run the example with `fixed` as third argument to see it work.
 
-Want to replay the whole demo unattended? `bash scripts/record_demo.sh` runs all three prompts through Claude Code and records the terminal with asciinema.
+Want to replay the whole demo unattended? `bash scripts/record_demo.sh` runs the first three prompts through Claude Code and records the terminal with asciinema; `bash scripts/record_demo.sh inversion` records the priority-inversion scene.
 
 ## 6. Find a priority inversion (5 min)
 
