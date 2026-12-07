@@ -14,6 +14,15 @@ It also teaches the agent QNX itself. `port_check` finds Linux-only APIs in a co
 
 You point Claude Code at a Linux system monitor that uses `epoll`, `timerfd`, `inotify` and `/proc/loadavg`, and say "port this to QNX and run it on the target". The agent calls `port_check`, rewrites the event loop to `poll()`/`ionotify()`, calls `build_deploy_run`, reads the compiler errors, fixes them, and shows the program running on QNX 8.0 in QEMU. Then two processes hang; the agent calls `diagnose_blocking`, finds the SEND/REPLY cycle, and fixes it with a receive thread.
 
+## Why it matters
+QNX runs the software that must not fail: digital cockpits and ADAS in cars, medical devices, industrial robots and controllers. Two trends collide there:
+- **More Linux code is moving onto QNX.** Software-defined-vehicle and robotics teams bring Linux middleware and sensor stacks to QNX for determinism and safety certification. Every `epoll`, `inotify` or `/proc` text read has to be found and rewritten.
+- **AI coding agents are trained mostly on Linux.** Out of the box they write code that does not build on QNX, and they cannot see a QNX target at all, so they cannot check their own work.
+
+QNX engineers are scarce, so this porting and debugging work is slow and expensive. qnx-mcp gives the agent what a QNX engineer has: the toolchain, the target, and QNX-specific knowledge. It points out Linux-only calls with their QNX replacement, builds with `qcc`, runs on the target, and reads the system state.
+
+Why QNX is the right foundation, and why the tool must understand it: microkernel message passing is what gives QNX its fault isolation and predictable timing. The same synchronous MsgSend/MsgReceive model also creates failure modes that Linux developers and Linux-trained agents have never seen, such as SEND/REPLY deadlocks. `diagnose_blocking` lets the agent detect and explain them from live `pidin` state. For targets that may be safety-critical devices, the server refuses destructive commands by default and installs nothing on the target.
+
 ## Tools
 
 | Tool | What it does |
@@ -37,7 +46,7 @@ You point Claude Code at a Linux system monitor that uses `epoll`, `timerfd`, `i
 | | Tested with |
 |---|---|
 | QNX OS | **QNX SDP 8.0** (free non-commercial license through [QNX Everywhere](https://qnx.software/en/developers/get-started/qnx-everywhere)) |
-| Target | QNX 8.0 x86_64 image in **QEMU** (`gcc_ntox86_64`), or Raspberry Pi 5 (`gcc_ntoaarch64le`) |
+| Target | QNX 8.0 x86_64 image in **QEMU** (`gcc_ntox86_64`), Raspberry Pi 5 (`gcc_ntoaarch64le`) should work but is not tested yet |
 | Toolchain | `qcc` from SDP 8.0, sourced via `qnxsdp-env.sh` |
 | Host | Linux or Windows (WSL2) with Python 3.10+, OpenSSH client |
 | Agent | Any MCP client: Claude Code, Claude Desktop, VS Code... |

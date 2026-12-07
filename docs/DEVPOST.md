@@ -17,6 +17,15 @@ qnx-mcp is a Model Context Protocol server. Once connected, the agent can:
 
 In the demo, Claude ports a Linux system monitor to QNX 8.0 running in QEMU, fixing its own compiler errors, then finds and fixes a two-process MsgSend deadlock.
 
+## Impact: who needs this and why QNX
+QNX runs the software that must not fail: digital cockpits and ADAS in cars, medical devices, industrial robots and controllers. Two trends collide there:
+- **More Linux code is moving onto QNX.** Software-defined-vehicle and robotics teams bring Linux middleware and sensor stacks to QNX for determinism and safety certification. Every `epoll`, `inotify` or `/proc` text read has to be found and rewritten.
+- **AI coding agents are trained mostly on Linux.** Out of the box they write code that does not build on QNX, and they cannot see a QNX target at all, so they cannot check their own work.
+
+QNX engineers are scarce, so this porting and debugging work is slow and expensive. qnx-mcp gives the agent what a QNX engineer has: the toolchain, the target, and QNX-specific knowledge. It points out Linux-only calls with their QNX replacement, builds with `qcc`, runs on the target, and reads the system state.
+
+Why QNX is the right foundation, and why the tool must understand it: microkernel message passing is what gives QNX its fault isolation and predictable timing. The same synchronous MsgSend/MsgReceive model also creates failure modes that Linux developers and Linux-trained agents have never seen, such as SEND/REPLY deadlocks. `diagnose_blocking` lets the agent detect and explain them from live `pidin` state. For targets that may be safety-critical devices, the server refuses destructive commands by default and installs nothing on the target.
+
 ## How we built it
 Python and the official MCP SDK, 15 tools plus one resource. Host-side builds call `qcc` after sourcing `qnxsdp-env.sh`; target access is plain SSH/SCP, so nothing has to be installed on QNX. The deadlock detector parses `pidin` and searches the wait-for graph for cycles, counting a process as blocked only when all of its threads are SEND/REPLY-blocked. A mock target lets anyone, including CI, run every tool without QNX.
 

@@ -11,7 +11,9 @@
 * The main differences between Linux and QNX an agent must know when porting.
 * How QNX message passing works, and how to recognise a SEND/REPLY deadlock in `pidin`.
 
-**You need:** a Linux PC (or Windows with WSL2) with 8 GB RAM and virtualization enabled, Python 3.10+, and an MCP client. We use [Claude Code](https://claude.com/claude-code); any MCP client works.
+**You need:** a Linux PC (or Windows with WSL2) with 8 GB RAM and about 15 GB free disk, Python 3.10+, and an MCP client. We use [Claude Code](https://claude.com/claude-code), which needs Node.js 22+ (on Ubuntu 24.04 install it with `nvm`, the apt package is too old); any MCP client works.
+
+**Tested end to end** on Windows 10 + WSL2 Ubuntu 24.04, QNX SDP 8.0, qcc 12.2 (`gcc_ntox86_64`), QEMU 8.2 without KVM and Claude Code 2.1. The [demo video](https://youtu.be/d79ru4a7Cso) was recorded with exactly these steps.
 
 ---
 
@@ -48,33 +50,48 @@ Now ask: *"Check examples/linux-sysmon for anything that won't build on QNX."* T
    qcc -V                     # lists gcc_ntox86_64, gcc_ntoaarch64le, ...
    ```
 
-4. **QEMU needs two extra SDP packages.** In QNX Software Center → *Install New Packages*, add **Connectivity - PCI HW Module x86** and **Networking - io-sock Virtio Drivers**, otherwise `mkqnximage --type=qemu` refuses to build.
+4. **QEMU needs extra SDP packages.** In QNX Software Center → *Install New Packages*, add **Connectivity - PCI HW Module x86**, **Networking - io-sock Virtio Drivers** and **Networking - DHCP**, otherwise `mkqnximage --type=qemu` refuses to build or the VM gets no network.
 
-5. Install QEMU and create a QNX 8.0 x86_64 VM image with the `mkqnximage` tool from the SDP, with SSH enabled and your public key baked in:
+5. Install QEMU and build a QNX 8.0 x86_64 image with `mkqnximage`, with SSH enabled and your public key baked in:
 
    ```bash
-   sudo apt install qemu-system-x86 bridge-utils
+   sudo apt install -y qemu-system-x86
+   ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519      # skip if you already have a key
    mkdir -p ~/qnxvm && cd ~/qnxvm
-   mkqnximage --type=qemu --arch=x86_64 --ssh-ident=$HOME/.ssh/id_ed25519.pub --run
+   mkqnximage --type=qemu --arch=x86_64 --hostname=qnxvm --ssh-ident=$HOME/.ssh/id_ed25519.pub
    ```
 
-   `mkqnximage --help` lists all options. Note the VM's IP address printed at boot (or run `ifconfig` in the QNX shell).
+   `mkqnximage --help` lists all options. The image lands in `~/qnxvm/output/`.
 
-5. Check that you can reach it: `ssh root@<vm-ip> uname -a` should print `QNX ... 8.0.0`.
+6. Boot it. If your machine has working KVM, `mkqnximage --run` works. If not (for example **Windows 10 + WSL2**, where `/dev/kvm` exists but KVM fails), use the launcher in this repo. It runs QEMU in software mode and forwards host port 2222 to the guest's SSH port:
 
-> **Raspberry Pi 5 instead?** Flash the QNX 8.0 image from QNX Everywhere, use the Pi's IP, port 22, and `QNX_ARCH=gcc_ntoaarch64le`.
+   ```bash
+   cd ~/qnxvm && bash ~/qnx-mcp/scripts/run-qemu.sh
+   ```
+
+   Booting takes 1 to 2 minutes without KVM. Press Enter for the `#` prompt.
+
+7. **Without KVM, start sshd by hand.** Under QEMU's emulated CPU, OpenSSL's CPU detection makes the boot-time `sshd` crash with a memory fault. In the QNX console run:
+
+   ```sh
+   OPENSSL_ia32cap=0:0 /system/bin/sshd -f /system/etc/ssh/sshd_config
+   ```
+
+8. Check from the host: `ssh -p 2222 root@127.0.0.1 uname -a` should print `QNX qnxvm 8.0.0 ... x86_64`.
+
+> **Raspberry Pi 5 instead?** Flash the QNX 8.0 image from QNX Everywhere, use the Pi's IP, port 22, and `QNX_ARCH=gcc_ntoaarch64le`. (Not tested by us yet.)
 
 ## 3. Connect the agent to QNX (5 min)
 
 ```bash
-export QNX_TARGET_HOST=<vm-ip> QNX_TARGET_PORT=22 QNX_TARGET_USER=root
+export QNX_TARGET_HOST=127.0.0.1 QNX_TARGET_PORT=2222 QNX_TARGET_USER=root   # QEMU port-forward
 export QNX_SDP_ENV=~/qnx800/qnxsdp-env.sh QNX_ARCH=gcc_ntox86_64
 claude mcp add qnx \
   -e QNX_TARGET_HOST -e QNX_TARGET_PORT -e QNX_TARGET_USER -e QNX_SDP_ENV -e QNX_ARCH \
   -- qnx-mcp
 ```
 
-Start `claude` and ask *"What QNX target am I connected to?"*. The agent calls `target_info` and answers with the QNX version, CPU and free memory.
+Then check every tool against the real target in one go: `python scripts/smoke_real.py`. Start `claude` and ask *"What QNX target am I connected to?"*. The agent calls `target_info` and answers with the QNX version, CPU and free memory.
 
 **What just happened?** MCP is a small JSON-RPC protocol: the client asks the server which tools it has (name, description, JSON schema), and the model decides when to call them. `qnx-mcp` maps each tool to a host command (`qcc`) or an SSH command on the target (`pidin`, `slog2info`, `hogs`). Nothing is installed on QNX.
 
@@ -114,6 +131,8 @@ DEADLOCK: message-passing cycle /tmp/deadlock(...) -> /tmp/deadlock(...) -> ...
 ```
 
 and proposes the fix used by most QNX servers: a dedicated thread that loops on `MsgReceive()`, so the main thread may block in `MsgSend()` without starving its own clients. Run the example with `fixed` as third argument to see it work.
+
+Want to replay the whole demo unattended? `bash scripts/record_demo.sh` runs all three prompts through Claude Code and records the terminal with asciinema.
 
 ## 6. Make it safe
 

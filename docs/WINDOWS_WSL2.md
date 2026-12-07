@@ -39,38 +39,49 @@ sudo usermod -aG kvm $USER   # then close and reopen Ubuntu
 
 ## 3. Boot QNX 8.0 in QEMU
 
-> **QEMU needs two extra SDP packages.** In QNX Software Center → *Install New Packages*, add **Connectivity - PCI HW Module x86** and **Networking - io-sock Virtio Drivers**, otherwise `mkqnximage --type=qemu` refuses to build.
+> **QEMU needs extra SDP packages.** In QNX Software Center → *Install New Packages*, add **Connectivity - PCI HW Module x86**, **Networking - io-sock Virtio Drivers** and **Networking - DHCP**.
 
 ```bash
-sudo apt install -y qemu-system-x86 bridge-utils net-tools
+sudo apt install -y qemu-system-x86 python3-venv git
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519   # if you have no key yet
 mkdir -p ~/qnxvm && cd ~/qnxvm
 source ~/qnx800/qnxsdp-env.sh
-mkqnximage --help                                   # options verified on SDP 8.0 (Dec 2026)
-mkqnximage --type=qemu --arch=x86_64 --hostname=qnxvm --ssh-ident=$HOME/.ssh/id_ed25519.pub --run=-h   # -h = headless
-mkqnximage --getip                                  # prints the VM IP
+mkqnximage --type=qemu --arch=x86_64 --hostname=qnxvm --ssh-ident=$HOME/.ssh/id_ed25519.pub
+git clone https://github.com/tannguyen-it/qnx-mcp ~/qnx-mcp
+bash ~/qnx-mcp/scripts/run-qemu.sh       # keep this window open
 ```
 
-Find the VM's IP (printed at boot, or `ifconfig` in the QNX console), then from Ubuntu:
+On **Windows 10**, `/dev/kvm` may exist but KVM still fails ("failed to initialize kvm"), and `mkqnximage --run` also needs a bridge and dnsmasq. `run-qemu.sh` avoids both: software CPU emulation and user-mode networking with host port 2222 forwarded to the guest's SSH. Boot takes 1 to 2 minutes.
+
+In the QNX console, start sshd by hand (the boot-time one crashes under the emulated CPU because of OpenSSL's CPU detection):
+
+```sh
+OPENSSL_ia32cap=0:0 /system/bin/sshd -f /system/etc/ssh/sshd_config
+```
+
+Then, in a second Ubuntu window:
 
 ```bash
-ssh root@<vm-ip> uname -a      # QNX ... 8.0.0 ... x86_64
+ssh -p 2222 root@127.0.0.1 uname -a      # QNX qnxvm 8.0.0 ... x86_64
 ```
 
 ## 4. Claude Code + qnx-mcp
 
+Claude Code needs Node.js 22+; Ubuntu's apt package is older, so use nvm:
+
 ```bash
-sudo apt install -y python3-venv git nodejs npm
-npm install -g @anthropic-ai/claude-code
-git clone https://github.com/tannguyen-it/qnx-mcp && cd qnx-mcp
-python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]" && pytest -q
-export QNX_TARGET_HOST=<vm-ip> QNX_TARGET_PORT=22 QNX_TARGET_USER=root
-export QNX_SDP_ENV=~/qnx800/qnxsdp-env.sh QNX_ARCH=gcc_ntox86_64
-claude mcp add qnx -e QNX_TARGET_HOST -e QNX_TARGET_PORT -e QNX_TARGET_USER -e QNX_SDP_ENV -e QNX_ARCH -- "$PWD/.venv/bin/qnx-mcp"
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+# close and reopen Ubuntu
+nvm install 22 && npm install -g @anthropic-ai/claude-code
+
+cd ~/qnx-mcp && python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]" && pytest -q
+export QNX_TARGET_PORT=2222 QNX_SDP_ENV=~/qnx800/qnxsdp-env.sh
+python scripts/smoke_real.py          # every tool against the real VM
+claude mcp add qnx -e QNX_TARGET_PORT=2222 -e QNX_SDP_ENV=$HOME/qnx800/qnxsdp-env.sh -- "$PWD/.venv/bin/qnx-mcp"
 claude
 ```
 
-Ask: *"What QNX target am I connected to?"* — the answer should come from `target_info`.
+Ask: *"What QNX target am I connected to?"*, and the answer should come from `target_info`. To replay the full demo unattended: `sudo apt install -y asciinema && bash scripts/record_demo.sh`.
 
 ## Troubleshooting
 
@@ -78,5 +89,7 @@ Ask: *"What QNX target am I connected to?"* — the answer should come from `tar
 |---|---|
 | `/dev/kvm` missing | Enable "Virtual Machine Platform" and virtualization in BIOS; on Windows 10 run QEMU without KVM (slow but works). |
 | Software Center window doesn't open | `wsl --update`, then `wsl --shutdown` and reopen Ubuntu (WSLg). |
-| `ssh` hangs | VM still booting, or wrong IP; check `ifconfig` in the QNX console. |
+| `ssh` hangs or `Connection reset` | VM still booting, or sshd not started; run the `OPENSSL_ia32cap=0:0 ... sshd` line in the QNX console. |
+| `qcc` segfaults | Some SDK files may be truncated (we saw three cut at exactly 20 MiB). Reinstall SDP 8.0 into a fresh folder. |
+| npm warns `EBADENGINE ... node >=22` | Install Node 22 with nvm (see step 4). |
 | `qcc: command not found` in the MCP build tool | `QNX_SDP_ENV` must point to `qnxsdp-env.sh`. |
