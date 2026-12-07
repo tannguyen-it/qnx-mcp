@@ -45,5 +45,7 @@ int main(int argc, char **argv) {
     fflush(stdout);
     if (MsgSend(coid, "config?", 8, reply, sizeof reply) == -1) { perror("MsgSend"); return 1; }
     printf("%s: got '%s' from %s\n", argv[1], reply, argv[2]);
+    fflush(stdout);
+    if (fixed) sleep(2);   /* keep serving until the peer has its reply too */
     return 0;
 }
