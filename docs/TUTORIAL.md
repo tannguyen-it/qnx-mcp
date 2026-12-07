@@ -140,9 +140,9 @@ On a real-time OS the scheduler always runs the highest-priority READY thread. T
 
 QNX defends against it by default: mutexes use **priority inheritance**, so the kernel temporarily raises the lock holder to the waiter's priority. You lose that protection when code turns it off (`PTHREAD_PRIO_NONE`), uses a semaphore as a lock (a semaphore has no owner, so there is nobody to boost), or talks to a server whose channel was created with `_NTO_CHF_FIXED_PRIORITY`.
 
-`examples/prio-inversion/inversion.c` reproduces it. Three threads are pinned to CPU 0 with a QNX runmask: `low` (priority 3) takes a mutex and needs 5 s of CPU, `high` (priority 8) wants the same mutex, and `mid` (priority 5) spins. Priorities stay below 10, so your shell and sshd stay responsive, and the program exits by itself.
+`examples/prio-inversion/inversion.c` reproduces it. Three threads are pinned to CPU 0 with a QNX runmask: `low` (priority 3) takes a mutex and needs 10 s of CPU, `high` (priority 8) wants the same mutex, and `mid` (priority 5) spins. Priorities stay below 10, so your shell and sshd stay responsive, and the program exits by itself.
 
-> Build examples/prio-inversion, deploy it to /tmp/inversion and start `/tmp/inversion none 12 &`. The high-priority thread is slow to get its lock. Find out why with diagnose_sync, then show the difference with the `inherit` mode.
+> Build examples/prio-inversion, deploy it to /tmp/inversion and start `/tmp/inversion none 30 &`. The high-priority thread is slow to get its lock. Find out why with diagnose_sync, then show the difference with the `inherit` mode.
 
 The agent calls `diagnose_sync`. On first use qnx-mcp compiles a small probe with `qcc` and copies it to `/tmp`; the probe reads each thread's kernel status with `devctl(DCMD_PROC_TIDSTATUS)`, including its effective and base priority and, for a mutex, the owner. The report says:
 
@@ -153,7 +153,7 @@ which is READY but has a lower priority, so it does not get the CPU.
   Fix: this mutex has no priority inheritance (PTHREAD_PRIO_NONE). Use the QNX default PTHREAD_PRIO_INHERIT ...
 ```
 
-In `inherit` mode the same call shows `prio 3->8 (inherited)` on the low thread instead, and the program prints that `high` got the mutex after about 5 s instead of about 12 s. `/tmp/inversion abba &` shows the third case: two threads lock two mutexes in opposite order, and `diagnose_sync` reports the wait cycle and the fix (one global lock order).
+In `inherit` mode the same call shows `prio 3->8 (inherited)` on the low thread instead, and the program prints that `high` got the mutex after about 10 s instead of 30 s (in our QEMU run: 10.10 s vs 30.08 s). `/tmp/inversion abba &` shows the third case: two threads lock two mutexes in opposite order, and `diagnose_sync` reports the wait cycle and the fix (one global lock order).
 
 ## 7. Make it safe
 

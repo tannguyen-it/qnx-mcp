@@ -1,0 +1,104 @@
+# diagnose_sync on QNX 8.0 (QEMU x86_64, TCG), captured with scripts/smoke_sync.py on 2026-12-07
+# none mode:
+===== none: diagnose_sync =====
+117 threads in 22 processes (kernel view via DCMD_PROC_TIDSTATUS).
+PRIORITY INVERSION: inversion(4780052) tid 3 [MUTEX, prio 8] is waiting on inversion(4780052) tid 2 [READY, prio 3], which is READY but has a lower priority, so it does not get the CPU.
+  Chain: inversion(4780052) tid 3 [MUTEX, prio 8] -> inversion(4780052) tid 2 [READY, prio 3]
+  Running instead (higher than the holder, lower than the waiter): inversion(4780052) tid 4 [READY, prio 5, 100% CPU]
+  Fix: this mutex has no priority inheritance (PTHREAD_PRIO_NONE). Use the QNX default PTHREAD_PRIO_INHERIT, or PTHREAD_PRIO_PROTECT with a ceiling of the highest user priority.
+
+===== none: diagnose_blocking =====
+116 threads in 22 processes.
+No message-passing deadlock cycles.
+Message-blocked threads (normal if brief, e.g. a shell REPLY-blocked on its console driver while it waits for input; suspicious if the server is busy or hung):
+  proc/boot/ksh(57351) tid=1 prio=10r REPLY on proc/boot/devc-ser8250(49157)
+  proc/boot/pidin(4882454) tid=1 prio=10r REPLY on /proc/boot/procnto-smp-instr(1)
+Threads waiting on sync objects, per process (CONDVAR/SEM is usually an idle worker pool; MUTEX, WAITPAGE or STOPPED deserve a closer look):
+  system/bin/io-sock(163853): 3 CONDVAR, 17 SEM
+  system/bin/io-usb-otg(344085): 3 CONDVAR
+  tmp/inversion(4780052): 1 MUTEX  <-- check
+  tmp/inversion(4780052) tid 3 waits on a mutex held by tmp/inversion(4780052) tid 2 (run diagnose_sync for priorities and wait chains)
+(both calls took 5.2 s)
+
+===== none: pidin -p 4780052 =====
+exit=0
+pid tid name                         prio STATE          Blocked                     
+ 4780052   1 tmp/inversion                 10r NANOSLEEP                                  
+ 4780052   2 tmp/inversion                  3f READY                                      
+ 4780052   3 tmp/inversion                  8f MUTEX          (0x506c3a6030) 4780052-02 #0
+ 4780052   4 tmp/inversion                  5f RUNNING
+
+===== none: program output =====
+exit=0
+none: pid 4780052, threads pinned to CPU 0; exiting in 30 s
+low  (prio 3): locked the mutex, working for 10 s of CPU
+high (prio 8): got the mutex after 30.08 s
+low  (prio 3): unlocked
+
+# inherit and abba modes:
+===== inherit: diagnose_sync =====
+117 threads in 22 processes (kernel view via DCMD_PROC_TIDSTATUS).
+No mutex deadlocks or priority inversions right now.
+Priority inheritance at work: inversion(3543060) tid 2 [RUNNING, prio 3->8 (inherited), 128% CPU] was raised from 3 to 8 because inversion(3543060) tid 3 [MUTEX, prio 8] waits on it. Chain: inversion(3543060) tid 3 [MUTEX, prio 8] -> inversion(3543060) tid 2 [RUNNING, prio 3->8 (inherited), 128% CPU]
+
+===== inherit: diagnose_blocking =====
+116 threads in 22 processes.
+No message-passing deadlock cycles.
+Message-blocked threads (normal if brief, e.g. a shell REPLY-blocked on its console driver while it waits for input; suspicious if the server is busy or hung):
+  proc/boot/ksh(57351) tid=1 prio=10r REPLY on proc/boot/devc-ser8250(49157)
+  proc/boot/pidin(3649558) tid=1 prio=10r REPLY on /proc/boot/procnto-smp-instr(1)
+Threads waiting on sync objects, per process (CONDVAR/SEM is usually an idle worker pool; MUTEX, WAITPAGE or STOPPED deserve a closer look):
+  system/bin/io-sock(163853): 3 CONDVAR, 17 SEM
+  system/bin/io-usb-otg(344085): 3 CONDVAR
+  tmp/inversion(3543060): 1 MUTEX  <-- check
+  tmp/inversion(3543060) tid 3 waits on a mutex held by tmp/inversion(3543060) tid 2 (run diagnose_sync for priorities and wait chains)
+(both calls took 6.3 s)
+
+===== inherit: pidin -p 3543060 =====
+exit=0
+pid tid name                         prio STATE          Blocked                     
+ 3543060   1 tmp/inversion                 10r NANOSLEEP                                  
+ 3543060   2 tmp/inversion                  3f DEAD                                       
+ 3543060   3 tmp/inversion                  8f DEAD                                       
+ 3543060   4 tmp/inversion                  5f DEAD
+
+===== inherit: program output =====
+exit=0
+inherit: pid 3543060, threads pinned to CPU 0; exiting in 30 s
+low  (prio 3): locked the mutex, working for 10 s of CPU
+high (prio 8): got the mutex after 10.10 s
+low  (prio 3): unlocked
+
+===== abba: diagnose_sync =====
+116 threads in 22 processes (kernel view via DCMD_PROC_TIDSTATUS).
+DEADLOCK: wait cycle
+    inversion(4050964) tid 2 [MUTEX, prio 6] waits on (mutex 0x2e4f1b9020)
+    inversion(4050964) tid 3 [MUTEX, prio 6] waits on (mutex 0x2e4f1b9028)
+    ... back to the first thread.
+  Mutexes are taken in different orders. Fix: always lock them in one global order, or use pthread_mutex_trylock()/pthread_mutex_timedlock() and back off.
+
+===== abba: diagnose_blocking =====
+115 threads in 22 processes.
+No message-passing deadlock cycles.
+Message-blocked threads (normal if brief, e.g. a shell REPLY-blocked on its console driver while it waits for input; suspicious if the server is busy or hung):
+  proc/boot/ksh(57351) tid=1 prio=10r REPLY on proc/boot/devc-ser8250(49157)
+  system/bin/sshd-session(4149250) tid=1 prio=10r REPLY on system/bin/io-sock(163853)
+  proc/boot/pidin(4153366) tid=1 prio=10r REPLY on /proc/boot/procnto-smp-instr(1)
+Threads waiting on sync objects, per process (CONDVAR/SEM is usually an idle worker pool; MUTEX, WAITPAGE or STOPPED deserve a closer look):
+  system/bin/io-sock(163853): 3 CONDVAR, 17 SEM
+  system/bin/io-usb-otg(344085): 3 CONDVAR
+  tmp/inversion(4050964): 2 MUTEX  <-- check
+  tmp/inversion(4050964) tid 2 waits on a mutex held by tmp/inversion(4050964) tid 3 (run diagnose_sync for priorities and wait chains)
+  tmp/inversion(4050964) tid 3 waits on a mutex held by tmp/inversion(4050964) tid 2 (run diagnose_sync for priorities and wait chains)
+(both calls took 6.3 s)
+
+===== abba: pidin -p 4050964 =====
+exit=0
+pid tid name                         prio STATE          Blocked                     
+ 4050964   1 tmp/inversion                 10r NANOSLEEP                                  
+ 4050964   2 tmp/inversion                  6f MUTEX          (0x2e4f1b9020) 4050964-03 #0
+ 4050964   3 tmp/inversion                  6f MUTEX          (0x2e4f1b9028) 4050964-02 #0
+
+===== abba: program output =====
+exit=0
+abba: pid 4050964, two threads locking a/b in opposite order; exiting in 30 s
