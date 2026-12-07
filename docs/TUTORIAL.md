@@ -103,7 +103,7 @@ Then check every tool against the real target in one go: `python scripts/smoke_r
 |---|---|---|
 | `epoll_*` | not provided | `poll()` / `select()`, or `ionotify()` + pulses |
 | `timerfd_*` | not provided | `timer_create()` with `SIGEV_PULSE`, or a `poll()` timeout |
-| `inotify_*` | not provided | `ionotify()`, or compare `stat()` mtime |
+| `inotify_*` | in `libfsnotify`, needs `fsevmgr` running | link `-lfsnotify`, or `ionotify()` / compare `stat()` mtime |
 | `sysinfo()` | not provided | `sysconf()`, `/proc/vm/stats`, `clock_gettime(CLOCK_MONOTONIC)` |
 | `/proc/loadavg` | QNX `/proc` is binary (devctl) | CPU usage from `hogs`, or `devctl(DCMD_PROC_INFO)` |
 | `-lrt` | in libc already | drop it |
