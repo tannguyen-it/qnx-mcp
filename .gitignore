@@ -7,3 +7,4 @@ dist/
 build/
 examples/linux-sysmon/sysmon
 examples/ipc-deadlock/deadlock
+examples/prio-inversion/inversion

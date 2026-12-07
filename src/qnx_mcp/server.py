@@ -154,6 +154,45 @@ def diagnose_blocking() -> str:
     return analysis.blocking_report(r.stdout)
 
 
+_PROBE_SRC = os.path.join(os.path.dirname(__file__), "probe", "syncprobe.c")
+_PROBE_REMOTE = "/tmp/qnxmcp-syncprobe"
+
+
+def _ensure_probe() -> str | None:
+    """Cross-compile syncprobe.c with qcc (cached per arch) and copy it to the target. Returns an error or None."""
+    cache = os.path.join(os.path.expanduser("~"), ".cache", "qnx-mcp")
+    os.makedirs(cache, exist_ok=True)
+    binary = os.path.join(cache, f"syncprobe-{T.arch}")
+    if not os.path.exists(binary) or os.path.getmtime(binary) < os.path.getmtime(_PROBE_SRC):
+        b = T.host_build([_PROBE_SRC], binary, "-Wall -O2")
+        if b.code != 0:
+            return "could not build the sync probe with qcc\n" + b.text()
+    r = T.push(binary, _PROBE_REMOTE)
+    if r.code != 0:
+        return "could not copy the sync probe to the target\n" + r.text()
+    return None
+
+
+@mcp.tool()
+def diagnose_sync(pids: list[int] | None = None) -> str:
+    """Find mutex deadlocks, wait chains and priority inversion on the target, using the kernel's own view
+    of every thread (effective vs. base priority, state, what it is blocked on, mutex owner, CPU use).
+    qnx-mcp builds a small probe with qcc and copies it to /tmp on first use; nothing is installed.
+    Use this when a high-priority thread misses deadlines or an app hangs on a mutex. Optional pids
+    limit the scan to those processes (servers they talk to are not followed then)."""
+    if (err := _ensure_probe()):
+        return err
+    args = " ".join(str(int(p)) for p in pids or [])
+    sep = "=====QNXMCP====="
+    r = T.run(f"chmod +x {_PROBE_REMOTE} && {_PROBE_REMOTE} {args}; echo {sep}; sleep 1; {_PROBE_REMOTE} {args}",
+              timeout=60)
+    if r.code != 0 or sep not in r.stdout:
+        return r.text()
+    first, second = r.stdout.split(sep, 1)
+    names, threads = analysis.merge_snapshots(first, second, 1.0)
+    return analysis.sync_report(names, threads)
+
+
 @mcp.resource("qnx://porting-notes")
 def porting_notes() -> str:
     """Cheat-sheet of Linux -> QNX 8.0 API differences agents should know when porting."""

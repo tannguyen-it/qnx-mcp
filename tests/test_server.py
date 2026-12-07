@@ -34,3 +34,10 @@ def test_stop_process_guards_kernel(monkeypatch):
     assert "refused" in server.stop_process(1)
     assert "refused" in server.stop_process(42, "TERM; reboot")
     assert "kill -TERM 42" in server.stop_process(42)
+
+
+def test_diagnose_sync_with_mock(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "T", mock.MockTarget())
+    monkeypatch.setenv("HOME", str(tmp_path))
+    out = server.diagnose_sync()
+    assert "PRIORITY INVERSION" in out and "DEADLOCK" in out

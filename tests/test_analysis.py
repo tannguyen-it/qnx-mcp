@@ -55,3 +55,64 @@ def test_real_pidin_groups_idle_workers():
     assert "system/bin/io-sock(163853): 1 CONDVAR, 2 SEM" in rep
     assert "REPLY on proc/boot/devc-ser8250(49157)" in rep
     assert "<-- check" not in rep
+
+
+def _owner(pid, tid):
+    return hex(0x80000000 | ((pid & 0x7FFF) << 16) | tid)
+
+
+def _t(pid, tid, prio, state, kind="-", a="-", b="-", real=None, cpu_ns=0):
+    real = prio if real is None else real
+    return f"T\t{pid}\t{tid}\t{prio}\t{real}\t1\t{state}\t{cpu_ns}\t{kind}\t{a}\t{b}"
+
+
+def test_priority_inversion_without_inheritance():
+    from qnx_mcp.analysis import parse_probe, sync_report
+    pid = 40979
+    text = "\n".join([f"P\t{pid}\t/tmp/inversion",
+                      _t(pid, 2, 3, "READY"),
+                      _t(pid, 3, 8, "MUTEX", "sync", "0x1000", _owner(pid, 2)),
+                      _t(pid, 4, 5, "RUNNING")])
+    out = sync_report(*parse_probe(text))
+    assert "PRIORITY INVERSION" in out and "tid 4" in out and "PTHREAD_PRIO_INHERIT" in out
+
+
+def test_inheritance_is_recognised_not_flagged():
+    from qnx_mcp.analysis import parse_probe, sync_report
+    pid = 40980
+    text = "\n".join([f"P\t{pid}\t/tmp/inversion",
+                      _t(pid, 2, 8, "RUNNING", real=3),
+                      _t(pid, 3, 8, "MUTEX", "sync", "0x1000", _owner(pid, 2)),
+                      _t(pid, 4, 5, "READY")])
+    out = sync_report(*parse_probe(text))
+    assert "PRIORITY INVERSION" not in out
+    assert "inheritance at work" in out and "3->8" in out
+
+
+def test_abba_mutex_deadlock():
+    from qnx_mcp.analysis import parse_probe, sync_report
+    pid = 45076
+    text = "\n".join([f"P\t{pid}\t/tmp/inversion",
+                      _t(pid, 2, 6, "MUTEX", "sync", "0x2000", _owner(pid, 3)),
+                      _t(pid, 3, 6, "MUTEX", "sync", "0x3000", _owner(pid, 2))])
+    out = sync_report(*parse_probe(text))
+    assert "DEADLOCK" in out and "global order" in out
+
+
+def test_inversion_through_fixed_priority_server():
+    from qnx_mcp.analysis import parse_probe, sync_report
+    text = "\n".join(["P\t100\t/tmp/client", "P\t200\t/tmp/server", "P\t300\t/tmp/hog",
+                      _t(100, 1, 20, "REPLY", "conn", "200", "1"),
+                      _t(200, 1, 10, "RECEIVE", "chan", "1"),
+                      _t(200, 2, 10, "READY"),
+                      _t(300, 1, 15, "RUNNING")])
+    out = sync_report(*parse_probe(text))
+    assert "PRIORITY INVERSION" in out and "_NTO_CHF_FIXED_PRIORITY" in out and "hog(300)" in out
+
+
+def test_cpu_percent_from_two_snapshots():
+    from qnx_mcp.analysis import merge_snapshots
+    a = "P\t7\t/x\n" + _t(7, 1, 5, "RUNNING", cpu_ns=0)
+    b = "P\t7\t/x\n" + _t(7, 1, 5, "RUNNING", cpu_ns=500_000_000)
+    _, ts = merge_snapshots(a, b, 1.0)
+    assert round(ts[0].cpu) == 50

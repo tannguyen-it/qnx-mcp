@@ -3,6 +3,8 @@
 * port_check     - static scan of C/C++ sources for Linux-only APIs, with the QNX 8.0 replacement.
 * parse_pidin    - parse default `pidin` output into thread records.
 * find_deadlocks - build a wait-for graph from SEND/REPLY-blocked threads and report cycles.
+* sync_report    - from the syncprobe snapshot (kernel thread status), find mutex deadlocks, wait chains,
+                   priority inversion and priority inheritance.
 """
 from __future__ import annotations
 
@@ -213,4 +215,197 @@ def blocking_report(pidin_text: str) -> str:
             counts = ", ".join(f"{n} {s}" for s, n in sorted(st.items()))
             flag = "  <-- check" if {"MUTEX", "WAITPAGE", "STOPPED"} & st.keys() else ""
             lines.append(f"  {names[pid]}({pid}): {counts}{flag}")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- sync probe: mutex chains, priority inversion
+
+@dataclass
+class PThread:
+    """One thread as seen by the kernel (syncprobe output)."""
+    pid: int
+    tid: int
+    prio: int          # effective priority (includes priority inheritance)
+    real: int          # base priority the thread asked for
+    policy: int
+    state: str
+    sutime: int        # CPU time in ns
+    kind: str          # conn / sync / join / chan / -
+    a: str
+    b: str
+    cpu: float = 0.0   # % of one CPU between two snapshots, if we have two
+
+    @property
+    def key(self) -> tuple[int, int]:
+        return (self.pid, self.tid)
+
+    @property
+    def boosted(self) -> bool:
+        return self.prio > self.real
+
+
+def parse_probe(text: str) -> tuple[dict[int, str], list[PThread]]:
+    names: dict[int, str] = {}
+    threads: list[PThread] = []
+    for line in text.splitlines():
+        f = line.rstrip("\n").split("\t")
+        if f[0] == "P" and len(f) >= 3 and f[1].isdigit():
+            names[int(f[1])] = os.path.basename(f[2]) or f[2]
+        elif f[0] == "T" and len(f) >= 11:
+            try:
+                threads.append(PThread(int(f[1]), int(f[2]), int(f[3]), int(f[4]), int(f[5]), f[6],
+                                       int(f[7]), f[8], f[9], f[10]))
+            except ValueError:
+                continue
+    return names, threads
+
+
+def merge_snapshots(first: str, second: str, interval_s: float) -> tuple[dict[int, str], list[PThread]]:
+    """Use the second snapshot for state and the CPU time difference for a per-thread CPU %."""
+    _, before = parse_probe(first)
+    names, after = parse_probe(second)
+    prev = {t.key: t.sutime for t in before}
+    for t in after:
+        if t.key in prev and interval_s > 0:
+            t.cpu = max(0.0, (t.sutime - prev[t.key]) / (interval_s * 1e9) * 100)
+    return names, after
+
+
+def decode_owner(word: str, threads: list[PThread], waiter_pid: int) -> tuple[int, int] | None:
+    """Map a sync_t __owner word to a thread. The kernel stores ((pid << 16) | tid) with the top bit
+    (_NTO_SYNC_WAITING) set while others wait, so the pid is truncated to 15 bits."""
+    try:
+        v = int(word, 16) if word.startswith("0x") else int(word)
+    except ValueError:
+        return None
+    v &= 0x7FFFFFFF
+    if v == 0:
+        return None
+    tid, pid_low = v & 0xFFFF, (v >> 16) & 0x7FFF
+    keys = {t.key for t in threads}
+    # Prefer the waiter's own process (private mutexes), then any process whose low pid bits match.
+    if (waiter_pid, tid) in keys and (waiter_pid & 0x7FFF) == pid_low:
+        return (waiter_pid, tid)
+    for pid, t in keys:
+        if t == tid and (pid & 0x7FFF) == pid_low:
+            return (pid, t)
+    if pid_low == 0 and (waiter_pid, tid) in keys:      # some libc builds store only the tid
+        return (waiter_pid, tid)
+    return None
+
+
+def sync_report(names: dict[int, str], threads: list[PThread]) -> str:
+    if not threads:
+        return "Could not parse syncprobe output."
+    by_key = {t.key: t for t in threads}
+    by_pid: dict[int, list[PThread]] = {}
+    for t in threads:
+        by_pid.setdefault(t.pid, []).append(t)
+
+    def label(t: PThread) -> str:
+        nm = names.get(t.pid, "?")
+        pr = f"prio {t.prio}" if not t.boosted else f"prio {t.real}->{t.prio} (inherited)"
+        cpu = f", {t.cpu:.0f}% CPU" if t.cpu >= 1 else ""
+        return f"{nm}({t.pid}) tid {t.tid} [{t.state}, {pr}{cpu}]"
+
+    # Who does each blocked thread wait on? (thread -> thread)
+    waits: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
+    for t in threads:
+        if t.state == "MUTEX" and t.kind == "sync":
+            o = decode_owner(t.b, threads, t.pid)
+            if o and o != t.key:
+                waits[t.key] = (o, f"mutex {t.a}")
+        elif t.state == "JOIN" and t.kind == "join" and t.a.isdigit():
+            o = (t.pid, int(t.a))
+            if o in by_key:
+                waits[t.key] = (o, "pthread_join")
+        elif t.state in ("SEND", "REPLY") and t.kind == "conn" and t.a.isdigit():
+            srv = by_pid.get(int(t.a), [])
+            # The server can only help us if one of its threads gets CPU: point at its best runnable
+            # thread, or else at a blocked thread so the chain continues.
+            runnable = [s for s in srv if s.state in ("READY", "RUNNING")]
+            blocked = [s for s in srv if s.state not in ("RECEIVE", "READY", "RUNNING")]
+            nxt = max(runnable, key=lambda s: s.prio) if runnable else (blocked[0] if blocked else None)
+            if nxt is not None and nxt.pid != t.pid:
+                waits[t.key] = (nxt.key, f"{t.state} to {names.get(nxt.pid, '?')}")
+
+    def chain(start: tuple[int, int]) -> tuple[list[tuple[int, int]], bool]:
+        path = [start]
+        while path[-1] in waits:
+            nxt = waits[path[-1]][0]
+            if nxt in path:
+                return path[path.index(nxt):], True
+            path.append(nxt)
+        return path, False
+
+    lines = [f"{len(threads)} threads in {len(by_pid)} processes (kernel view via DCMD_PROC_TIDSTATUS)."]
+    findings = 0
+
+    # 1. Mutex / mixed deadlocks
+    seen_cycles: set[frozenset] = set()
+    for k in waits:
+        path, cyc = chain(k)
+        if cyc and frozenset(path) not in seen_cycles:
+            seen_cycles.add(frozenset(path))
+            findings += 1
+            steps = [f"{label(by_key[p])} waits on ({waits[p][1]})" for p in path]
+            lines.append("DEADLOCK: wait cycle\n    " + "\n    ".join(steps) + "\n    ... back to the first thread.")
+            if all(by_key[p].state == "MUTEX" for p in path):
+                lines.append("  Mutexes are taken in different orders. Fix: always lock them in one global order, "
+                             "or use pthread_mutex_trylock()/pthread_mutex_timedlock() and back off.")
+    in_cycle = {p for c in seen_cycles for p in c}
+
+    # 2. Priority inversion and inheritance along each chain
+    runnable = [t for t in threads if t.state in ("READY", "RUNNING")]
+    reported: set[tuple[int, int]] = set()
+    for k in sorted(waits, key=lambda x: -by_key[x].prio):
+        if k in in_cycle or k in reported:
+            continue
+        path, _ = chain(k)
+        waiter, end = by_key[k], by_key[path[-1]]
+        reported.update(path)
+        hops = " -> ".join(label(by_key[p]) for p in path)
+        if end.state in ("READY", "RUNNING") and end.prio < waiter.prio:
+            starvers = [r for r in runnable if end.prio < r.prio < waiter.prio and r.pid != 1]
+            findings += 1
+            lines.append(f"PRIORITY INVERSION: {label(waiter)} is waiting on {label(end)}, which is READY but has "
+                         f"a lower priority, so it does not get the CPU.")
+            lines.append(f"  Chain: {hops}")
+            if starvers:
+                lines.append("  Running instead (higher than the holder, lower than the waiter): "
+                             + ", ".join(label(s) for s in starvers[:5]))
+            how = waits[k][1]
+            if how.startswith("mutex"):
+                lines.append("  Fix: this mutex has no priority inheritance (PTHREAD_PRIO_NONE). Use the QNX default "
+                             "PTHREAD_PRIO_INHERIT, or PTHREAD_PRIO_PROTECT with a ceiling of the highest user priority.")
+            elif how.startswith(("SEND", "REPLY")):
+                lines.append("  Fix: the server does not inherit the client's priority. Do not create the channel with "
+                             "_NTO_CHF_FIXED_PRIORITY, or run the server at the priority of its most urgent client.")
+            else:
+                lines.append("  Fix: raise the priority of the thread being waited on, or remove the dependency.")
+        elif end.boosted and len(path) > 1:
+            lines.append(f"Priority inheritance at work: {label(end)} was raised from {end.real} to {end.prio} "
+                         f"because {label(waiter)} waits on it. Chain: {hops}")
+        elif len(path) > 2:
+            lines.append(f"Wait chain: {hops}")
+
+    # 3. High-priority waiters on objects without an owner (no inheritance possible)
+    for t in threads:
+        if t.state in ("SEM", "CONDVAR") and t.prio >= 8 and t.pid != 1:
+            lower_starved = [r for r in by_pid[t.pid] if r.state == "READY" and r.prio < t.prio and r.cpu < 1]
+            mids = [r for r in runnable if r.cpu >= 50 and lower_starved
+                    and min(s.prio for s in lower_starved) < r.prio < t.prio]
+            if lower_starved and mids:
+                findings += 1
+                lines.append(f"POSSIBLE PRIORITY INVERSION: {label(t)} waits on a {t.state.lower()} (no owner, so no "
+                             f"priority inheritance) while {label(lower_starved[0])} is starved by {label(mids[0])}. "
+                             "If the starved thread is the one that posts/signals, switch to a mutex-protected "
+                             "handoff or raise its priority.")
+
+    boosted_free = [t for t in threads if t.boosted and t.key not in reported and t.pid != 1]
+    for t in boosted_free[:5]:
+        lines.append(f"Note: {label(t)} runs above its base priority (priority inheritance from a client or waiter).")
+
+    if not findings:
+        lines.insert(1, "No mutex deadlocks or priority inversions right now.")
     return "\n".join(lines)

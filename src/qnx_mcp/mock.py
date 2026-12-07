@@ -24,6 +24,36 @@ PIDIN = """\
    28685   1 /tmp/ui_client      10r REPLY       28683
 """
 
+PROBE = """\
+P	1	/proc/boot/procnto-smp-instr
+T	1	1	0	0	1	READY	900000000	-	-	-
+P	20490	/system/bin/sshd
+T	20490	1	10	10	2	SIGWAITINFO	5000000	-	-	-
+P	40979	/tmp/inversion
+T	40979	1	10	10	2	NANOSLEEP	1000000	-	-	-
+T	40979	2	3	3	1	READY	2000000	-	-	-
+T	40979	3	8	8	1	MUTEX	100000	sync	0x8048a40	0xa0130002
+T	40979	4	5	5	1	RUNNING	3000000000	-	-	-
+P	45076	/tmp/inversion
+T	45076	1	10	10	2	NANOSLEEP	900000	-	-	-
+T	45076	2	6	6	2	MUTEX	100000	sync	0x8048a80	0xb0140003
+T	45076	3	6	6	2	MUTEX	100000	sync	0x8048a60	0xb0140002
+=====QNXMCP=====
+P	1	/proc/boot/procnto-smp-instr
+T	1	1	0	0	1	READY	1890000000	-	-	-
+P	20490	/system/bin/sshd
+T	20490	1	10	10	2	SIGWAITINFO	5000000	-	-	-
+P	40979	/tmp/inversion
+T	40979	1	10	10	2	NANOSLEEP	1000000	-	-	-
+T	40979	2	3	3	1	READY	2000000	-	-	-
+T	40979	3	8	8	1	MUTEX	100000	sync	0x8048a40	0xa0130002
+T	40979	4	5	5	1	RUNNING	4000000000	-	-	-
+P	45076	/tmp/inversion
+T	45076	1	10	10	2	NANOSLEEP	900000	-	-	-
+T	45076	2	6	6	2	MUTEX	100000	sync	0x8048a80	0xb0140003
+T	45076	3	6	6	2	MUTEX	100000	sync	0x8048a60	0xb0140002
+"""
+
 CANNED = {
     "uname": "QNX localhost 8.0.0 2024/12/05-10:00:00EST x86pc x86_64",
     "pidin info": "CPU:X86_64 Release:8.0.0 FreeMem:1843Mb/2047Mb BootTime:Dec 01 12:00:00 UTC 2026\n"
@@ -39,6 +69,8 @@ class MockTarget:
     host, port, user, arch = "mock", 0, "root", os.environ.get("QNX_ARCH", "gcc_ntox86_64")
 
     def run(self, command: str, timeout: int = 60) -> Result:
+        if "qnxmcp-syncprobe" in command:
+            return Result(0, PROBE, "")
         if command.strip() == "pidin" or command.startswith("pidin -f") or command.startswith("pidin -p"):
             out = PIDIN
         else:
