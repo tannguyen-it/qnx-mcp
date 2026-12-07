@@ -33,7 +33,7 @@ def _guard(cmd: str) -> str | None:
 @mcp.tool()
 def target_info() -> str:
     """Identify the QNX target: OS version, CPU, memory, uptime."""
-    return T.run("uname -a; echo; pidin info; echo; uptime 2>/dev/null").text()
+    return T.run("uname -a; echo; pidin info").text()
 
 
 @mcp.tool()

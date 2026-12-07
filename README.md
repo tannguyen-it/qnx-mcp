@@ -43,7 +43,7 @@ You point Claude Code at a Linux system monitor that uses `epoll`, `timerfd`, `i
 git clone https://github.com/tannguyen-it/qnx-mcp && cd qnx-mcp
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 8 tests, no QNX needed
+pytest                      # 9 tests, no QNX needed
 ```
 
 ### Try it without QNX

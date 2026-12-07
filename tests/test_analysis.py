@@ -38,3 +38,20 @@ def test_no_deadlock_when_one_thread_can_progress():
     text = mock.PIDIN.replace("28683   2 /tmp/sensor_srv     10r SEND        28684",
                               "28683   2 /tmp/sensor_srv     10r RECEIVE     2")
     assert analysis.find_deadlocks(analysis.parse_pidin(text)) == []
+
+
+REAL_PIDIN = """     pid tid name               prio STATE       Blocked
+   57351   1 proc/boot/ksh       10r REPLY       49157
+   49157   1 proc/boot/devc-ser8250 24r RECEIVE  1
+  163853   3 system/bin/io-sock  21r SEM         3b1ecd81d8
+  163853   4 system/bin/io-sock  21r SEM         3b1ecd80d8
+  163853  19 system/bin/io-sock  21r CONDVAR     (0x3b1ed3ed4c)
+"""
+
+
+def test_real_pidin_groups_idle_workers():
+    rep = analysis.blocking_report(REAL_PIDIN)
+    assert "No message-passing deadlock" in rep
+    assert "system/bin/io-sock(163853): 1 CONDVAR, 2 SEM" in rep
+    assert "REPLY on proc/boot/devc-ser8250(49157)" in rep
+    assert "<-- check" not in rep

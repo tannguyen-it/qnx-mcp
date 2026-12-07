@@ -187,11 +187,30 @@ def blocking_report(pidin_text: str) -> str:
     else:
         lines.append("No message-passing deadlock cycles.")
 
-    interesting = ("SEND", "REPLY", "MUTEX", "CONDVAR", "SEM", "JOIN", "WAITPAGE", "STOPPED")
-    stuck = [t for t in threads if t.state in interesting]
-    if stuck:
-        lines.append("Blocked threads worth a look:")
-        for t in stuck:
-            on = f" on {names.get(int(t.blocked), t.blocked)}({t.blocked})" if t.blocked.isdigit() and t.state in ("SEND", "REPLY") else (f" [{t.blocked}]" if t.blocked else "")
-            lines.append(f"  {t.name} pid={t.pid} tid={t.tid} prio={t.prio} {t.state}{on}")
+    in_cycle = {p for c in cycles for p in c}
+    msg = [t for t in threads if t.state in ("SEND", "REPLY") and t.pid not in in_cycle]
+    if msg:
+        lines.append("Message-blocked threads (normal if brief, e.g. a shell REPLY-blocked on its console driver "
+                     "while it waits for input; suspicious if the server is busy or hung):")
+        for t in msg[:20]:
+            on = f" on {names.get(int(t.blocked), '?')}({t.blocked})" if t.blocked.isdigit() else ""
+            if t.blocked.isdigit() and int(t.blocked) in in_cycle:
+                on += "  <-- stuck behind the deadlock"
+            lines.append(f"  {t.name}({t.pid}) tid={t.tid} prio={t.prio} {t.state}{on}")
+        if len(msg) > 20:
+            lines.append(f"  ... {len(msg) - 20} more")
+
+    sync = ("MUTEX", "CONDVAR", "SEM", "JOIN", "WAITPAGE", "STOPPED")
+    groups: dict[int, dict[str, int]] = {}
+    for t in threads:
+        if t.state in sync:
+            groups.setdefault(t.pid, {}).setdefault(t.state, 0)
+            groups[t.pid][t.state] += 1
+    if groups:
+        lines.append("Threads waiting on sync objects, per process (CONDVAR/SEM is usually an idle worker pool; "
+                     "MUTEX, WAITPAGE or STOPPED deserve a closer look):")
+        for pid, st in sorted(groups.items(), key=lambda kv: -sum(kv[1].values())):
+            counts = ", ".join(f"{n} {s}" for s, n in sorted(st.items()))
+            flag = "  <-- check" if {"MUTEX", "WAITPAGE", "STOPPED"} & st.keys() else ""
+            lines.append(f"  {names[pid]}({pid}): {counts}{flag}")
     return "\n".join(lines)
