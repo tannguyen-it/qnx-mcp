@@ -49,7 +49,7 @@ Python and the official MCP SDK, 16 tools plus one resource. Host-side builds ca
 - How much an agent needs the *platform's* knowledge, not just a shell: with `port_check` and the porting notes, Claude wrote an idiomatic QNX event loop (`timer_create` + `SIGEV_PULSE` + `MsgReceivePulse`) on the first try and only needed one compiler fix.
 - QNX exposes the scheduler's truth: `DCMD_PROC_TIDSTATUS` gives each thread's base and inherited priority, so priority inheritance and inversion can be shown, not guessed.
 - QNX message passing makes a whole class of bugs visible in one place: the `Blocked` column of `pidin` is effectively a wait-for graph, so deadlock detection is a few lines of graph search.
-- Keeping the target untouched (stock SSH and utilities only) makes the tool work on any QNX 8.0 image with SSH.
+- Keeping the target nearly untouched (SSH, stock utilities and one temporary probe) makes the tool work on any QNX 8.0 image with SSH.
 
 ## What's next
 Testing on Raspberry Pi 5, tracelogger-based timing analysis next to the live snapshot, condvar/semaphore handoff detection, and gdb/pdebug integration.
