@@ -13,8 +13,12 @@ def short(v, n=400):
 
 def result_text(c):
     if isinstance(c, list):
-        return "\n".join(x.get("text", "") for x in c if isinstance(x, dict))
-    return str(c)
+        c = "\n".join(x.get("text", "") for x in c if isinstance(x, dict))
+    c = str(c)
+    try:
+        return json.loads(c)["result"]
+    except (ValueError, KeyError, TypeError):
+        return c
 
 
 for line in sys.stdin:

@@ -6,7 +6,11 @@ It also teaches the agent QNX itself. `port_check` finds Linux-only APIs in a co
 
 > Built for the QNX Global Hackathon 2026, category **Developer Tooling & Host Tools**.
 
-## Demo in one paragraph
+## Demo
+
+**Video (2:15):** https://youtu.be/d79ru4a7Cso — recorded on a real QNX 8.0 x86_64 VM in QEMU, from the agent's own logs (`scripts/record_demo.sh`).
+
+### In one paragraph
 
 You point Claude Code at a Linux system monitor that uses `epoll`, `timerfd`, `inotify` and `/proc/loadavg`, and say "port this to QNX and run it on the target". The agent calls `port_check`, rewrites the event loop to `poll()`/`ionotify()`, calls `build_deploy_run`, reads the compiler errors, fixes them, and shows the program running on QNX 8.0 in QEMU. Then two processes hang; the agent calls `diagnose_blocking`, finds the SEND/REPLY cycle, and fixes it with a receive thread.
 
@@ -24,6 +28,7 @@ You point Claude Code at a Linux system monitor that uses `epoll`, `timerfd`, `i
 | `system_logs` | `slog2info` system log. |
 | `cpu_hogs` | `hogs` CPU usage. |
 | `resource_managers` | Path names registered by resource managers. |
+| `stop_process` | Signal a process (refuses procnto). |
 | `read_file` / `write_file` | Text file I/O on the target. |
 | resource `qnx://porting-notes` | Linux → QNX 8.0 cheat-sheet the agent can read. |
 
@@ -43,7 +48,7 @@ You point Claude Code at a Linux system monitor that uses `epoll`, `timerfd`, `i
 git clone https://github.com/tannguyen-it/qnx-mcp && cd qnx-mcp
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 9 tests, no QNX needed
+pytest                      # 10 tests, no QNX needed
 ```
 
 ### Try it without QNX

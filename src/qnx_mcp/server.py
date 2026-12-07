@@ -79,6 +79,18 @@ def resource_managers() -> str:
 
 
 @mcp.tool()
+def stop_process(pid: int, signal: str = "TERM") -> str:
+    """Send a signal (TERM, INT, KILL, HUP...) to a process on the target, e.g. to clear a hung test.
+    Refuses procnto (pid 1) and pid 0."""
+    sig = signal.upper().removeprefix("SIG")
+    if not sig.isalnum():
+        return "refused: invalid signal name"
+    if pid <= 1 and os.environ.get("QNX_MCP_ALLOW_DANGEROUS") != "1":
+        return "refused: pid 0/1 is the kernel (procnto); stopping it would reboot the target"
+    return T.run(f"kill -{sig} {int(pid)}; sleep 1; pidin -p {int(pid)} 2>/dev/null || echo 'pid {int(pid)} is gone'").text()
+
+
+@mcp.tool()
 def write_file(remote_path: str, content: str) -> str:
     """Write a text file on the target (config, script, source)."""
     with tempfile.NamedTemporaryFile("w", delete=False) as f:

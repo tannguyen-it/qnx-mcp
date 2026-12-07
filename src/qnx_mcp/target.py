@@ -63,7 +63,7 @@ class Target:
         """Cross-compile with qcc from QNX SDP 8.0 on the host."""
         cmd = f"qcc -V{self.arch} {flags} -o {shlex.quote(output)} " + " ".join(shlex.quote(s) for s in sources)
         if self.sdp_env:
-            cmd = f"source {shlex.quote(self.sdp_env)} && {cmd}"
+            cmd = f"source {shlex.quote(self.sdp_env)} >/dev/null && {cmd}"
         return _exec(["bash", "-lc", cmd], timeout)
 
 
