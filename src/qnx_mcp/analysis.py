@@ -286,7 +286,7 @@ def merge_snapshots(first: str, second: str, interval_s: float) -> tuple[dict[in
     prev = {t.key: t.sutime for t in before}
     for t in after:
         if t.key in prev and interval_s > 0:
-            t.cpu = max(0.0, (t.sutime - prev[t.key]) / (interval_s * 1e9) * 100)
+            t.cpu = min(100.0, max(0.0, (t.sutime - prev[t.key]) / (interval_s * 1e9) * 100))
     return names, after
 
 

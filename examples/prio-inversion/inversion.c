@@ -26,7 +26,7 @@
 #include <sys/neutrino.h>
 
 static pthread_mutex_t m, a, b;
-static volatile int stop_mid;
+static volatile int stop_mid, low_locked;
 static int seconds = 30;
 
 static double now(void) {
@@ -62,6 +62,7 @@ static void *low(void *arg) {
     (void)arg;
     pin_cpu0();
     pthread_mutex_lock(&m);
+    low_locked = 1;
     printf("low  (prio 3): locked the mutex, working for %d s of CPU\n", seconds / 3); fflush(stdout);
     usleep(100000);                          /* let high and mid start while we hold it */
     spin(seconds / 3);
@@ -134,7 +135,7 @@ int main(int argc, char **argv) {
     printf("%s: pid %d, threads pinned to CPU 0; exiting in %d s\n", mode, getpid(), seconds);
     fflush(stdout);
     pthread_t tl = start(low, 3, "low");
-    usleep(50000);                           /* low owns the mutex now */
+    for (int i = 0; i < 500 && !low_locked; i++) usleep(10000);   /* wait until low owns the mutex */
     pthread_t th = start(high, 8, "high");
     pthread_t tm = start(mid, 5, "mid");
     (void)tl; (void)tm;

@@ -7,6 +7,7 @@
 Takes about 2 minutes: each scenario runs for 30 s.
 """
 import os
+import sys
 import time
 
 from qnx_mcp import server
@@ -30,7 +31,7 @@ T.run("chmod +x /tmp/inversion; slay -f inversion 2>/dev/null; true")
 
 show("diagnose_sync (idle system, expect no findings)", server.diagnose_sync())
 
-for mode in ("none", "inherit", "abba"):
+for mode in (sys.argv[1:] or ["none", "inherit", "abba"]):
     T.run(f"/tmp/inversion {mode} 30 > /tmp/inversion-{mode}.log 2>&1 < /dev/null &", timeout=20)
     t0 = time.time()
     show(f"{mode}: diagnose_sync", server.diagnose_sync())
