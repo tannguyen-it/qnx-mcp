@@ -93,7 +93,7 @@ claude mcp add qnx \
 
 Then check every tool against the real target in one go: `python scripts/smoke_real.py`. Start `claude` and ask *"What QNX target am I connected to?"*. The agent calls `target_info` and answers with the QNX version, CPU and free memory.
 
-**What just happened?** MCP is a small JSON-RPC protocol: the client asks the server which tools it has (name, description, JSON schema), and the model decides when to call them. `qnx-mcp` maps each tool to a host command (`qcc`) or an SSH command on the target (`pidin`, `slog2info`, `hogs`). Nothing is installed on QNX.
+**What just happened?** MCP is a small JSON-RPC protocol: the client asks the server which tools it has (name, description, JSON schema), and the model decides when to call them. `qnx-mcp` maps each tool to a host command (`qcc`) or an SSH command on the target (`pidin`, `slog2info`, `hogs`). Nothing is installed on QNX; only `diagnose_sync` copies a small probe to `/tmp`.
 
 ## 4. Port a Linux app to QNX (10 min)
 
@@ -134,7 +134,28 @@ and proposes the fix used by most QNX servers: a dedicated thread that loops on 
 
 Want to replay the whole demo unattended? `bash scripts/record_demo.sh` runs all three prompts through Claude Code and records the terminal with asciinema.
 
-## 6. Make it safe
+## 6. Find a priority inversion (5 min)
+
+On a real-time OS the scheduler always runs the highest-priority READY thread. That is the guarantee, and it is also the trap: if a high-priority thread waits for a lock held by a low-priority thread, and a medium-priority thread keeps the CPU busy, the low thread never runs, never unlocks, and the high thread misses every deadline. This is the bug that famously reset the Mars Pathfinder lander.
+
+QNX defends against it by default: mutexes use **priority inheritance**, so the kernel temporarily raises the lock holder to the waiter's priority. You lose that protection when code turns it off (`PTHREAD_PRIO_NONE`), uses a semaphore as a lock (a semaphore has no owner, so there is nobody to boost), or talks to a server whose channel was created with `_NTO_CHF_FIXED_PRIORITY`.
+
+`examples/prio-inversion/inversion.c` reproduces it. Three threads are pinned to CPU 0 with a QNX runmask: `low` (priority 3) takes a mutex and needs 5 s of CPU, `high` (priority 8) wants the same mutex, and `mid` (priority 5) spins. Priorities stay below 10, so your shell and sshd stay responsive, and the program exits by itself.
+
+> Build examples/prio-inversion, deploy it to /tmp/inversion and start `/tmp/inversion none 12 &`. The high-priority thread is slow to get its lock. Find out why with diagnose_sync, then show the difference with the `inherit` mode.
+
+The agent calls `diagnose_sync`. On first use qnx-mcp compiles a small probe with `qcc` and copies it to `/tmp`; the probe reads each thread's kernel status with `devctl(DCMD_PROC_TIDSTATUS)`, including its effective and base priority and, for a mutex, the owner. The report says:
+
+```
+PRIORITY INVERSION: inversion(...) tid 3 [MUTEX, prio 8] is waiting on inversion(...) tid 2 [READY, prio 3],
+which is READY but has a lower priority, so it does not get the CPU.
+  Running instead (higher than the holder, lower than the waiter): inversion(...) tid 4 [RUNNING, prio 5, 100% CPU]
+  Fix: this mutex has no priority inheritance (PTHREAD_PRIO_NONE). Use the QNX default PTHREAD_PRIO_INHERIT ...
+```
+
+In `inherit` mode the same call shows `prio 3->8 (inherited)` on the low thread instead, and the program prints that `high` got the mutex after about 5 s instead of about 12 s. `/tmp/inversion abba &` shows the third case: two threads lock two mutexes in opposite order, and `diagnose_sync` reports the wait cycle and the fix (one global lock order).
+
+## 7. Make it safe
 
 Agents make mistakes. `qnx-mcp` refuses commands that could destroy the target (`shutdown`, `mkqnx6fs`, `dinit`, `fdisk`, `rm -rf /`, killing `procnto`) unless you set `QNX_MCP_ALLOW_DANGEROUS=1`, and every output is truncated so a runaway log can't flood the model. Keep the target a VM while you experiment.
 

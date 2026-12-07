@@ -21,7 +21,7 @@ QNX runs the software that must not fail: digital cockpits and ADAS in cars, med
 
 QNX engineers are scarce, so this porting and debugging work is slow and expensive. qnx-mcp gives the agent what a QNX engineer has: the toolchain, the target, and QNX-specific knowledge. It points out Linux-only calls with their QNX replacement, builds with `qcc`, runs on the target, and reads the system state.
 
-Why QNX is the right foundation, and why the tool must understand it: microkernel message passing is what gives QNX its fault isolation and predictable timing. The same synchronous MsgSend/MsgReceive model also creates failure modes that Linux developers and Linux-trained agents have never seen, such as SEND/REPLY deadlocks. `diagnose_blocking` lets the agent detect and explain them from live `pidin` state. For targets that may be safety-critical devices, the server refuses destructive commands by default and installs nothing on the target.
+Why QNX is the right foundation, and why the tool must understand it: microkernel message passing is what gives QNX its fault isolation and predictable timing. The same synchronous MsgSend/MsgReceive model also creates failure modes that Linux developers and Linux-trained agents have never seen, such as SEND/REPLY deadlocks, and real-time bugs such as priority inversion. `diagnose_blocking` and `diagnose_sync` let the agent detect and explain them from live kernel state. For targets that may be safety-critical devices, the server refuses destructive commands by default and installs nothing permanent: the only file it adds is a small probe in `/tmp`.
 
 ## Tools
 
@@ -29,6 +29,7 @@ Why QNX is the right foundation, and why the tool must understand it: microkerne
 |---|---|
 | `port_check` | Static scan of host sources for Linux-only APIs (epoll, inotify, eventfd, timerfd, signalfd, sysinfo, prctl, CPU affinity, `linux/*` headers, `/proc` text files, sysfs, `-lrt`...) with the QNX 8.0 replacement for each hit. No target needed. |
 | `diagnose_blocking` | Runs `pidin`, builds a wait-for graph from SEND/REPLY-blocked threads and reports deadlock cycles, plus threads stuck on mutexes, condvars and semaphores. |
+| `diagnose_sync` | Kernel-level view of every thread (effective vs. base priority, state, blocked-on, mutex owner, CPU use) from a small probe that qnx-mcp builds with `qcc` and copies to `/tmp`. Follows wait chains across mutexes, joins and message passing and reports **priority inversion**, mutex deadlocks and priority inheritance at work. |
 | `build` | Cross-compile C/C++ on the host with `qcc` from QNX SDP 8.0. |
 | `deploy_and_run` / `build_deploy_run` | One-shot build → `scp` → `chmod +x` → run, returning exit code and output. |
 | `target_info` | OS version, CPU, memory (`uname`, `pidin info`). |
@@ -40,6 +41,19 @@ Why QNX is the right foundation, and why the tool must understand it: microkerne
 | `stop_process` | Signal a process (refuses procnto). |
 | `read_file` / `write_file` | Text file I/O on the target. |
 | resource `qnx://porting-notes` | Linux → QNX 8.0 cheat-sheet the agent can read. |
+
+## How it compares
+
+Many MCP servers for QNX appeared during the hackathon. Most give the agent the same raw access: build, copy, run, `pidin`, logs, and some add a debugger or crash backtraces. qnx-mcp adds the step after the raw data: it **diagnoses** the bugs that only exist on a microkernel RTOS and tells the agent the fix.
+
+| | typical QNX MCP server | qnx-mcp |
+|---|---|---|
+| Build, deploy, run, `pidin`, `slog2info` | yes | yes |
+| Thread table | raw or parsed `pidin` | plus a kernel-level probe (`DCMD_PROC_TIDSTATUS`): base vs. inherited priority, mutex owner, CPU per thread |
+| Message-passing deadlock (SEND/REPLY cycle) | agent must spot it in `pidin` | detected and explained (`diagnose_blocking`) |
+| Priority inversion | agent must infer it from traces or timing | detected from live state: waiter, starved holder, the thread that runs instead, and the fix (`diagnose_sync`) |
+| Mutex deadlock, wait chains | no | cycle and chain reported with owners |
+| Linux-to-QNX porting hints | varies | `port_check` + `qnx://porting-notes` |
 
 ## Requirements
 
@@ -57,7 +71,7 @@ Why QNX is the right foundation, and why the tool must understand it: microkerne
 git clone https://github.com/tannguyen-it/qnx-mcp && cd qnx-mcp
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
-pytest                      # 10 tests, no QNX needed
+pytest                      # 16 tests, no QNX needed
 ```
 
 ### Try it without QNX
