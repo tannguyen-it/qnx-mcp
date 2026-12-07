@@ -119,7 +119,9 @@ class Thread:
     blocked: str  # raw "Blocked" column: pid for SEND/REPLY, chid for RECEIVE, etc.
 
 
-_PIDIN_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\d+[a-z])\s+([A-Z][A-Z_]*)\s*(\S*)\s*$")
+_PIDIN_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\d+[a-z])\s+([A-Z][A-Z_]*)\s*(.*?)\s*$")
+# MUTEX rows look like "(0x27d2dec030) 704532-02 #0": object address, owner pid-tid, sync id.
+_OWNER = re.compile(r"(\d+)-(\d+)")
 
 
 def parse_pidin(text: str) -> list[Thread]:
@@ -129,7 +131,7 @@ def parse_pidin(text: str) -> list[Thread]:
     """
     threads: list[Thread] = []
     last_pid, last_name = None, ""
-    cont = re.compile(r"^\s+(\d+)\s+(\d+[a-z])\s+([A-Z][A-Z_]*)\s*(\S*)\s*$")
+    cont = re.compile(r"^\s+(\d+)\s+(\d+[a-z])\s+([A-Z][A-Z_]*)\s*(.*?)\s*$")
     for line in text.splitlines():
         m = _PIDIN_ROW.match(line)
         if m:
@@ -142,6 +144,15 @@ def parse_pidin(text: str) -> list[Thread]:
             tid, prio, state, blocked = m.groups()
             threads.append(Thread(last_pid, int(tid), last_name, prio, state, blocked))
     return threads
+
+
+def mutex_owners(threads: list[Thread]) -> dict[tuple[int, int], tuple[int, int]]:
+    """(pid, tid) of each MUTEX-blocked thread -> (pid, tid) of the owner, from pidin's Blocked column."""
+    out = {}
+    for t in threads:
+        if t.state == "MUTEX" and (m := _OWNER.search(t.blocked)):
+            out[(t.pid, t.tid)] = (int(m.group(1)), int(m.group(2)))
+    return out
 
 
 def find_deadlocks(threads: list[Thread]) -> list[list[int]]:
@@ -220,6 +231,9 @@ def blocking_report(pidin_text: str) -> str:
             counts = ", ".join(f"{n} {s}" for s, n in sorted(st.items()))
             flag = "  <-- check" if {"MUTEX", "WAITPAGE", "STOPPED"} & st.keys() else ""
             lines.append(f"  {names[pid]}({pid}): {counts}{flag}")
+        for (wp, wt), (op, ot) in mutex_owners(threads).items():
+            lines.append(f"  {names.get(wp, '?')}({wp}) tid {wt} waits on a mutex held by {names.get(op, '?')}({op}) tid {ot}"
+                         " (run diagnose_sync for priorities and wait chains)")
     return "\n".join(lines)
 
 
@@ -299,7 +313,8 @@ def decode_owner(word: str, threads: list[PThread], waiter_pid: int) -> tuple[in
     return None
 
 
-def sync_report(names: dict[int, str], threads: list[PThread]) -> str:
+def sync_report(names: dict[int, str], threads: list[PThread],
+                owners: dict[tuple[int, int], tuple[int, int]] | None = None) -> str:
     if not threads:
         return "Could not parse syncprobe output."
     by_key = {t.key: t for t in threads}
@@ -317,8 +332,8 @@ def sync_report(names: dict[int, str], threads: list[PThread]) -> str:
     waits: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
     for t in threads:
         if t.state == "MUTEX" and t.kind == "sync":
-            o = decode_owner(t.b, threads, t.pid)
-            if o and o != t.key:
+            o = (owners or {}).get(t.key) or decode_owner(t.b, threads, t.pid)
+            if o and o != t.key and o in by_key:
                 waits[t.key] = (o, f"mutex {t.a}")
         elif t.state == "JOIN" and t.kind == "join" and t.a.isdigit():
             o = (t.pid, int(t.a))

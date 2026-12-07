@@ -184,13 +184,14 @@ def diagnose_sync(pids: list[int] | None = None) -> str:
         return err
     args = " ".join(str(int(p)) for p in pids or [])
     sep = "=====QNXMCP====="
-    r = T.run(f"chmod +x {_PROBE_REMOTE} && {_PROBE_REMOTE} {args}; echo {sep}; sleep 1; {_PROBE_REMOTE} {args}",
-              timeout=60)
-    if r.code != 0 or sep not in r.stdout:
+    r = T.run(f"chmod +x {_PROBE_REMOTE} && {_PROBE_REMOTE} {args}; echo {sep}; sleep 1; {_PROBE_REMOTE} {args}; "
+              f"echo {sep}; pidin", timeout=60)
+    if r.code != 0 or r.stdout.count(sep) < 2:
         return r.text()
-    first, second = r.stdout.split(sep, 1)
+    first, second, pidin_out = r.stdout.split(sep, 2)
     names, threads = analysis.merge_snapshots(first, second, 1.0)
-    return analysis.sync_report(names, threads)
+    owners = analysis.mutex_owners(analysis.parse_pidin(pidin_out))   # pidin also names mutex owners
+    return analysis.sync_report(names, threads, owners)
 
 
 @mcp.resource("qnx://porting-notes")

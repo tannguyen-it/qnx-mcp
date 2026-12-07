@@ -70,7 +70,7 @@ class MockTarget:
 
     def run(self, command: str, timeout: int = 60) -> Result:
         if "qnxmcp-syncprobe" in command:
-            return Result(0, PROBE, "")
+            return Result(0, PROBE + "=====QNXMCP=====\n" + PIDIN, "")
         if command.strip() == "pidin" or command.startswith("pidin -f") or command.startswith("pidin -p"):
             out = PIDIN
         else:

@@ -116,3 +116,26 @@ def test_cpu_percent_from_two_snapshots():
     b = "P\t7\t/x\n" + _t(7, 1, 5, "RUNNING", cpu_ns=500_000_000)
     _, ts = merge_snapshots(a, b, 1.0)
     assert round(ts[0].cpu) == 50
+
+
+def test_real_pidin_mutex_row_names_owner():
+    from qnx_mcp.analysis import parse_pidin, mutex_owners, blocking_report
+    text = """pid tid name                         prio STATE          Blocked
+  704532   1 tmp/inversion                 10r NANOSLEEP
+  704532   2 tmp/inversion                  3f READY
+  704532   3 tmp/inversion                  8f MUTEX          (0x27d2dec030) 704532-02 #0
+  704532   4 tmp/inversion                  5f READY
+"""
+    ts = parse_pidin(text)
+    assert len(ts) == 4
+    assert mutex_owners(ts) == {(704532, 3): (704532, 2)}
+    assert "held by tmp/inversion(704532) tid 2" in blocking_report(text)
+
+
+def test_sync_report_uses_pidin_owner_when_word_unknown():
+    from qnx_mcp.analysis import parse_probe, sync_report
+    pid = 704532
+    text = "\n".join([f"P\t{pid}\t/tmp/inversion", _t(pid, 2, 3, "READY"),
+                      _t(pid, 3, 8, "MUTEX", "sync", "0x27d2dec030", "0x0"), _t(pid, 4, 5, "READY")])
+    out = sync_report(*parse_probe(text), owners={(pid, 3): (pid, 2)})
+    assert "PRIORITY INVERSION" in out
