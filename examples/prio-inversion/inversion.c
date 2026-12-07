@@ -136,6 +136,11 @@ int main(int argc, char **argv) {
     fflush(stdout);
     pthread_t tl = start(low, 3, "low");
     for (int i = 0; i < 500 && !low_locked; i++) usleep(10000);   /* wait until low owns the mutex */
+    if (!low_locked) {                       /* CPU 0 is busy, e.g. another inversion run is still going */
+        fprintf(stderr, "low never got CPU 0 to take the mutex; is another inversion run still active?\n");
+        stop_mid = 1;
+        return 1;
+    }
     pthread_t th = start(high, 8, "high");
     pthread_t tm = start(mid, 5, "mid");
     (void)tl; (void)tm;

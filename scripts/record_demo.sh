@@ -37,7 +37,7 @@ ask() {
 clear
 printf '\033[1mqnx-mcp demo: Claude Code driving QNX 8.0 in QEMU\033[0m\n'
 if [ "${2:-all}" = inversion ]; then
-  ask 4-inversion "Build examples/prio-inversion/inversion.c and deploy it to /tmp/inversion on the target. Start '/tmp/inversion none 30 >/tmp/inv-none.log 2>&1 &' on the target, wait 3 seconds, then use diagnose_sync to explain why the priority-8 thread cannot get its mutex. Then run '/tmp/inversion inherit 30' on the target (it takes about 10 seconds), wait until the first run has finished, show /tmp/inv-none.log, and compare how long the high-priority thread waited in each run. Be concise."
+  ask 4-inversion "Build examples/prio-inversion/inversion.c and deploy it to /tmp/inversion on the target. Start '/tmp/inversion none 30 >/tmp/inv-none.log 2>&1 &' on the target, wait 3 seconds, then use diagnose_sync to explain why the priority-8 thread cannot get its mutex. Then wait until the first run has finished (it exits after 30 s) and show /tmp/inv-none.log. Only then run '/tmp/inversion inherit 30' on the target (about 10 s), and compare how long the high-priority thread waited in each run. Be concise."
   printf '\n\033[1mDemo finished.\033[0m\n'
   exit 0
 fi
